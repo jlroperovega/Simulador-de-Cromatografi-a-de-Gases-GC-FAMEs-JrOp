@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Simulador GC - Ácidos Grasos | Analítica II</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f4f6f9; margin: 0; padding: 20px; color: #333; }
+        .container { max-width: 900px; margin: auto; background: white; padding: 25px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        h2 { text-align: center; color: #1a365d; }
+        .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; background: #edf2f7; padding: 20px; border-radius: 6px; margin-bottom: 20px; }
+        .control-group { display: flex; flex-direction: column; }
+        label { font-weight: bold; margin-bottom: 8px; color: #2d3748; }
+        input[type=range] { width: 100%; cursor: pointer; }
+        .value-display { font-family: monospace; color: #2b6cb0; font-weight: bold; }
+        .btn-container { text-align: center; margin-bottom: 20px; display: flex; justify-content: center; gap: 15px; }
+        button { background: #2b6cb0; color: white; border: none; padding: 12px 30px; font-size: 16px; font-weight: bold; border-radius: 6px; cursor: pointer; transition: background 0.2s; }
+        button:hover { background: #1a365d; }
+        button:disabled { background: #cbd5e0; cursor: not-allowed; }
+        #stopBtn { background: #e53e3e; }
+        #stopBtn:hover { background: #c53030; }
+        canvas { width: 100%; height: 370px; background: #ffffff; border: 1px solid #cbd5e0; border-radius: 6px; display: block; }
+        .stats { margin-top: 20px; background: #f7fafc; border-left: 4px solid #2b6cb0; padding: 15px; border-radius: 4px; font-size: 14px; display: none; }
+        table { width: 100%; margin-top: 15px; border-collapse: collapse; font-size: 13px; }
+        th, td { border: 1px solid #cbd5e0; padding: 8px; text-align: center; }
+        th { background: #e2e8f0; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Simulador de Cromatografía de Gases (GC) - FAMEs</h2>
+    <p><b>Analitos (Mezcla de ácicos grasos):</b> Ácido Palmítico, Ácido Palmitoleico, Ácido Estearico, Ácido Oleico, Ácido Linoleico.</p>
+    
+    <div class="controls">
+        <div class="control-group">
+            <label>Temperatura del Horno (°C): <span id="tempVal" class="value-display">200 °C</span></label>
+            <!-- Rango ampliado de temperatura de 100 a 300 °C -->
+            <input type="range" id="tempRange" min="100" max="300" step="1" value="200">
+        </div>
+        <div class="control-group">
+            <label>Flujo Gas Portador (mL/min): <span id="flowVal" class="value-display">2.0 mL/min</span></label>
+            <!-- Rango ampliado de flujo de 0,5 a 5,0 mL/min -->
+            <input type="range" id="flowRange" min="0.5" max="5.0" step="0.1" value="2.0">
+        </div>
+    </div>
+
+    <div class="btn-container">
+        <button id="startBtn" onclick="startRun()">Iniciar Corrida Cromatográfica</button>
+        <button id="stopBtn" onclick="stopRun()" disabled>Detener Corrida</button>
+    </div>
+
+    <canvas id="chromatogramCanvas"></canvas>
+
+    <div class="stats" id="statsPanel">
+        <b>Tabla de Integración de Picos (Reporte Final):</b>
+        <table id="resultsTable">
+            <thead>
+                <tr>
+                    <th>Compuesto</th>
+                    <th>Posición (t<sub>R</sub> en min)</th>
+                    <th>Ancho Base (W en min)</th>
+                    <th>Altura del Pico (mV)</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('chromatogramCanvas');
+const ctx = canvas.getContext('2d');
+
+canvas.width = canvas.parentElement.clientWidth;
+canvas.height = 370;
+
+const compounds = [
+    { name: 'Palmítico', baseTr: 4.2, baseW: 0.12, baseHeight: 80 },
+    { name: 'Palmitoleico', baseTr: 4.7, baseW: 0.25, baseHeight: 40 },
+    { name: 'Estearico', baseTr: 8.5, baseW: 0.30, baseHeight: 20 },
+    { name: 'Oleico', baseTr: 9.2, baseW: 0.35, baseHeight: 350 },
+    { name: 'Linoleico', baseTr: 12.0, baseW: 0.50, baseHeight: 30 }
+];
+
+const tM = 1.0;
+let animationId = null;
+let currentComputedData = [];
+
+function getCalculatedParams() {
+    const temp = parseFloat(document.getElementById('tempRange').value);
+    const flow = parseFloat(document.getElementById('flowRange').value);
+    const deltaT = temp - 200;
+    const deltaFlow = flow - 2.0;
+
+    let computed = [];
+    compounds.forEach((comp) => {
+        let tr = (comp.baseTr - (deltaT * 0.08)) * (2.0 / flow);
+        if (tr < tM + 0.2) tr = tM + 0.2;
+        let w = (comp.baseW + Math.abs(deltaFlow) * 0.08 + (temp - 150) * 0.001) * (flow / 2.0 > 1 ? Math.sqrt(flow/2.0) : 1);
+        
+        let calculatedHeight = comp.baseHeight * (2.0 / Math.sqrt(flow));
+        let safeHeight = Math.min(Math.max(calculatedHeight, 30), 220);
+
+        computed.push({
+            name: comp.name,
+            tr: tr,
+            w: w,
+            height: safeHeight 
+        });
+    });
+    return computed;
+}
+
+function updateControlDisplays() {
+    const temp = parseFloat(document.getElementById('tempRange').value);
+    const flow = parseFloat(document.getElementById('flowRange').value);
+    document.getElementById('tempVal').innerText = temp + " °C";
+    document.getElementById('flowVal').innerText = flow.toFixed(1) + " mL/min";
+}
+
+function drawAxes() {
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(50, 290);
+    ctx.lineTo(canvas.width - 20, 290); // Eje X
+    ctx.moveTo(50, 290);
+    ctx.lineTo(50, 30);  // Eje Y
+    ctx.stroke();
+
+    ctx.fillStyle = '#000000';
+    ctx.font = '15px Arial';
+    ctx.fillText('Señales (mV)', 15, 20);
+    ctx.fillText('Tiempo en minutos (min)', canvas.width / 2 - 50, 345);
+
+    for (let t = 0; t <= 25; t += 5) {
+        let x = 50 + (t * (canvas.width / 26));
+        ctx.beginPath();
+        ctx.moveTo(x, 290);
+        ctx.lineTo(x, 295);
+        ctx.stroke();
+        ctx.fillText(t, x - 4, 312);
+    }
+}
+
+function drawCompleteChromatogram(maxProgressTime) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawAxes();
+
+    const tMaxTime = 26;
+    const xFactor = canvas.width / tMaxTime;
+    const baselineY = 290;
+
+    ctx.strokeStyle = '#e53e3e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+
+    let maxSampleTime = maxProgressTime;
+    for (let xPx = 50; xPx < canvas.width - 20; xPx++) {
+        let t = (xPx - 50) / xFactor;
+        if (t > maxSampleTime) break;
+
+        let totalSignal = 0;
+        currentComputedData.forEach(comp => {
+            let yVal = comp.height * Math.exp(-4 * Math.LN2 * Math.pow((t - comp.tr) / comp.w, 2));
+            totalSignal += yVal;
+        });
+
+        let calculatedY = baselineY - totalSignal;
+        let yPx = Math.max(calculatedY, 40);
+
+        if (xPx === 50) ctx.moveTo(xPx, yPx);
+        else ctx.lineTo(xPx, yPx);
+    }
+    ctx.stroke();
+}
+
+function startRun() {
+    if (animationId) cancelAnimationFrame(animationId);
+    document.getElementById('startBtn').disabled = true;
+    document.getElementById('stopBtn').disabled = false;
+    document.getElementById('statsPanel').style.display = 'none';
+    currentComputedData = getCalculatedParams();
+
+    let startTime = performance.now();
+    let durationMs = 10000; 
+
+    function frame(currentTime) {
+        let elapsed = currentTime - startTime;
+        let progress = Math.min(elapsed / durationMs, 1);
+        let currentSimTime = progress * 26; 
+
+        drawCompleteChromatogram(currentSimTime);
+
+        if (progress < 1) {
+            animationId = requestAnimationFrame(frame);
+        } else {
+            finalizeRun();
+        }
+    }
+
+    animationId = requestAnimationFrame(frame);
+}
+
+function stopRun() {
+    if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+    }
+    document.getElementById('startBtn').disabled = false;
+    document.getElementById('stopBtn').disabled = true;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawAxes();
+    document.getElementById('statsPanel').style.display = 'none';
+}
+
+function finalizeRun() {
+    document.getElementById('startBtn').disabled = false;
+    document.getElementById('stopBtn').disabled = true;
+    animationId = null;
+    let tableHTML = '';
+    currentComputedData.forEach(comp => {
+        tableHTML += `<tr>
+            <td>${comp.name}</td>
+            <td>${comp.tr.toFixed(2)} min</td>
+            <td>${comp.w.toFixed(2)} min</td>
+            <td>${comp.height.toFixed(1)} mV</td>
+        </tr>`;
+    });
+    document.getElementById('tableBody').innerHTML = tableHTML;
+    document.getElementById('statsPanel').style.display = 'block';
+}
+
+document.getElementById('tempRange').addEventListener('input', () => {
+    updateControlDisplays();
+    if (!animationId) {
+        currentComputedData = getCalculatedParams();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawAxes();
+    }
+});
+document.getElementById('flowRange').addEventListener('input', () => {
+    updateControlDisplays();
+    if (!animationId) {
+        currentComputedData = getCalculatedParams();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawAxes();
+    }
+});
+
+updateControlDisplays();
+currentComputedData = getCalculatedParams();
+ctx.clearRect(0, 0, canvas.width, canvas.height);
+drawAxes();
+</script>
+
+</body>
+</html>
