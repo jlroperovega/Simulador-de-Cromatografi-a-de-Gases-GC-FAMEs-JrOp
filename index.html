@@ -29,17 +29,15 @@
 
 <div class="container">
     <h2>Simulador de Cromatografía de Gases (GC) - FAMEs</h2>
-    <p><b>Analitos (Mezcla de ácicos grasos):</b> Ácido Palmítico, Ácido Palmitoleico, Ácido Estearico, Ácido Oleico, Ácido Linoleico.</p>
+    <p><b>Analitos (Mezcla de ácidos grasos):</b> Ácido Palmítico, Ácido Palmitoleico, Ácido Estearico, Ácido Oleico, Ácido Linoleico.</p>
     
     <div class="controls">
         <div class="control-group">
             <label>Temperatura del Horno (°C): <span id="tempVal" class="value-display">200 °C</span></label>
-            <!-- Rango ampliado de temperatura de 100 a 300 °C -->
             <input type="range" id="tempRange" min="100" max="300" step="1" value="200">
         </div>
         <div class="control-group">
             <label>Flujo Gas Portador (mL/min): <span id="flowVal" class="value-display">2.0 mL/min</span></label>
-            <!-- Rango ampliado de flujo de 0,5 a 5,0 mL/min -->
             <input type="range" id="flowRange" min="0.5" max="5.0" step="0.1" value="2.0">
         </div>
     </div>
@@ -82,7 +80,6 @@ const compounds = [
     { name: 'Linoleico', baseTr: 12.0, baseW: 0.50, baseHeight: 30 }
 ];
 
-const tM = 1.0;
 let animationId = null;
 let currentComputedData = [];
 
@@ -92,10 +89,24 @@ function getCalculatedParams() {
     const deltaT = temp - 200;
     const deltaFlow = flow - 2.0;
 
+    // Tiempo muerto dinámico inyectado por gas no retenido (tM = Vm / F)
+    const tM = 1.0 * (2.0 / flow);
+    const tM_width = 0.04 * (2.0 / flow);
+    const tM_height = Math.min(45 * (2.0 / Math.sqrt(flow)), 100);
+
     let computed = [];
+
+    // Señal del tiempo muerto (Pico de aire / gas no retenido)
+    computed.push({
+        name: 'Gas no retenido (tM)',
+        tr: tM,
+        w: tM_width,
+        height: tM_height
+    });
+
     compounds.forEach((comp) => {
         let tr = (comp.baseTr - (deltaT * 0.08)) * (2.0 / flow);
-        if (tr < tM + 0.2) tr = tM + 0.2;
+        if (tr < tM + 0.15) tr = tM + 0.15;
         let w = (comp.baseW + Math.abs(deltaFlow) * 0.08 + (temp - 150) * 0.001) * (flow / 2.0 > 1 ? Math.sqrt(flow/2.0) : 1);
         
         let calculatedHeight = comp.baseHeight * (2.0 / Math.sqrt(flow));
